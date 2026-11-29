@@ -1,0 +1,134 @@
+"""SQLite database initialization and connection helpers for LOYALTYIQ."""
+
+from __future__ import annotations
+
+import sqlite3
+from contextlib import contextmanager
+from typing import Iterator
+
+from app import config
+
+
+def get_connection() -> sqlite3.Connection:
+    db_path = config.DB_PATH
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(str(db_path), check_same_thread=False)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys = ON;")
+    return conn
+
+
+@contextmanager
+def db_session() -> Iterator[sqlite3.Connection]:
+    conn = get_connection()
+    try:
+        yield conn
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
+def init_db() -> None:
+    """Create persistent tables if they do not already exist."""
+    with db_session() as conn:
+        conn.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS customers (
+                customer_id TEXT PRIMARY KEY,
+                customer_name TEXT NOT NULL,
+                gender TEXT NOT NULL,
+                senior_citizen INTEGER NOT NULL,
+                partner TEXT NOT NULL,
+                dependents TEXT NOT NULL,
+                tenure INTEGER NOT NULL,
+                phone_service TEXT NOT NULL,
+                multiple_lines TEXT NOT NULL,
+                internet_service TEXT NOT NULL,
+                online_security TEXT NOT NULL,
+                online_backup TEXT NOT NULL,
+                device_protection TEXT NOT NULL,
+                tech_support TEXT NOT NULL,
+                streaming_tv TEXT NOT NULL,
+                streaming_movies TEXT NOT NULL,
+                contract TEXT NOT NULL,
+                paperless_billing TEXT NOT NULL,
+                payment_method TEXT NOT NULL,
+                monthly_charges REAL NOT NULL,
+                total_charges REAL NOT NULL,
+                churn_probability REAL NOT NULL,
+                risk_level TEXT NOT NULL,
+                prediction_label TEXT NOT NULL,
+                last_analyzed_at TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS predictions (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                customer_id TEXT,
+                customer_name TEXT,
+                churn_probability REAL NOT NULL,
+                risk_level TEXT NOT NULL,
+                prediction_label TEXT NOT NULL,
+                top_drivers_json TEXT NOT NULL,
+                shap_contributions_json TEXT NOT NULL,
+                explanation_summary TEXT NOT NULL,
+                recommendations_json TEXT NOT NULL,
+                features_json TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS retention_actions (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                customer_id TEXT NOT NULL,
+                customer_name TEXT NOT NULL,
+                prediction_id INTEGER,
+                churn_probability REAL NOT NULL,
+                risk_level TEXT NOT NULL,
+                prediction_drivers_json TEXT NOT NULL,
+                recommended_action TEXT NOT NULL,
+                strategy_code TEXT NOT NULL,
+                rationale TEXT,
+                estimated_monthly_revenue REAL DEFAULT 0.0,
+                status TEXT NOT NULL DEFAULT 'pending',
+                reviewer_name TEXT,
+                reviewer_role TEXT,
+                reviewer_notes TEXT,
+                reviewed_at TEXT,
+                created_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS retention_audit_log (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                action_id INTEGER NOT NULL,
+                customer_id TEXT NOT NULL,
+                customer_name TEXT NOT NULL,
+                event_type TEXT NOT NULL,
+                previous_status TEXT,
+                new_status TEXT NOT NULL,
+                actor_name TEXT NOT NULL,
+                actor_role TEXT NOT NULL,
+                notes TEXT,
+                created_at TEXT NOT NULL,
+                FOREIGN KEY (action_id) REFERENCES retention_actions(id) ON DELETE CASCADE
+            );
+
+            CREATE TABLE IF NOT EXISTS monthly_trend_snapshots (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                month_label TEXT NOT NULL,
+                month_order INTEGER NOT NULL,
+                churn_rate_pct REAL NOT NULL,
+                high_risk_count INTEGER NOT NULL,
+                retained_count INTEGER NOT NULL,
+                retention_success_pct REAL NOT NULL,
+                is_sample_baseline INTEGER NOT NULL DEFAULT 1
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_customers_risk ON customers(risk_level);
+            CREATE INDEX IF NOT EXISTS idx_predictions_customer ON predictions(customer_id);
+            CREATE INDEX IF NOT EXISTS idx_retention_status ON retention_actions(status);
+            CREATE INDEX IF NOT EXISTS idx_audit_action ON retention_audit_log(action_id);
+            """
+        )
