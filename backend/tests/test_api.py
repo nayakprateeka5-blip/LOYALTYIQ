@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+import sys
 import tempfile
 from pathlib import Path
 
 import httpx
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from app import config
 from app.main import app
@@ -136,3 +139,10 @@ async def _run_all_api_checks(db_file: Path) -> None:
 def test_full_api_workflow():
     with tempfile.TemporaryDirectory() as tmpdir:
         asyncio.run(_run_all_api_checks(Path(tmpdir) / "test_loyaltyiq.db"))
+
+
+if __name__ == "__main__":
+    import sys
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+    test_full_api_workflow()
+    print("ALL_API_CHECKS_PASSED")
