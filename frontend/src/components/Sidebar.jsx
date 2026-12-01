@@ -3,6 +3,7 @@ import {
   BarChart3,
   BrainCircuit,
   LayoutDashboard,
+  LogOut,
   Settings,
   ShieldCheck,
   Sparkles,
@@ -13,7 +14,7 @@ import {
 const NAV_ITEMS = [
   { id: 'overview', label: 'Overview', icon: LayoutDashboard },
   { id: 'customers', label: 'Customers', icon: Users },
-  { id: 'predictions', label: 'AI Predictions', icon: Sparkles },
+  { id: 'predictions', label: 'AI Churn Prediction', icon: Sparkles },
   { id: 'xai', label: 'Explainable AI', icon: BrainCircuit },
   { id: 'retention', label: 'Retention Center', icon: ShieldCheck },
   { id: 'analytics', label: 'Analytics', icon: BarChart3 },
@@ -26,6 +27,7 @@ export default function Sidebar({
   pendingCount = 0,
   mobileOpen = false,
   onCloseMobile,
+  onLogout,
 }) {
   return (
     <aside className={`sidebar ${mobileOpen ? 'open' : ''}`}>
@@ -78,8 +80,17 @@ export default function Sidebar({
         <div className="sidebar-footer-sub">
           AI recommends actions. Only authorized human reviewers can approve or reject customer outreach.
         </div>
+        {onLogout && (
+          <button
+            className="btn btn-secondary btn-sm"
+            style={{ width: '100%', marginTop: 12 }}
+            onClick={onLogout}
+          >
+            <LogOut size={14} />
+            Sign Out
+          </button>
+        )}
       </div>
     </aside>
   );
 }
-

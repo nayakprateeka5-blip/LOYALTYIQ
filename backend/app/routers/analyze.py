@@ -6,8 +6,9 @@ import json
 from datetime import datetime, timezone
 from typing import Any
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 
+from app.auth import get_current_user
 from app.database import db_session
 from app.ml.predictor import predictor_service
 from app.ml.recommendations import generate_recommendations
@@ -155,11 +156,18 @@ def run_and_persist_analysis(payload: dict[str, Any], save_prediction: bool = Tr
                 ),
             )
 
+    monthly_charges = round(float(features["monthly_charges"]), 2)
+    monthly_revenue_at_risk = round(monthly_charges * analysis["churn_probability"], 2)
+    annual_revenue_at_risk = round(monthly_charges * 12.0 * analysis["churn_probability"], 2)
+
     return {
         "prediction_id": prediction_id,
         "customer_id": customer_id,
         "customer_name": customer_name,
         **analysis,
+        "monthly_charges": monthly_charges,
+        "monthly_revenue_at_risk": monthly_revenue_at_risk,
+        "annual_revenue_at_risk": annual_revenue_at_risk,
         "recommendations": recs,
         "primary_recommendation": primary_rec,
         "saved_action_id": saved_action_id,
@@ -168,7 +176,10 @@ def run_and_persist_analysis(payload: dict[str, Any], save_prediction: bool = Tr
 
 
 @router.post("/analyze")
-def analyze_customer_endpoint(request: AnalyzeRequest) -> dict:
+def analyze_customer_endpoint(
+    request: AnalyzeRequest,
+    _: dict[str, Any] = Depends(get_current_user),
+) -> dict:
     try:
         result = run_and_persist_analysis(
             request.model_dump(),
@@ -181,7 +192,10 @@ def analyze_customer_endpoint(request: AnalyzeRequest) -> dict:
 
 
 @router.get("/predictions/recent")
-def list_recent_predictions(limit: int = 12) -> dict:
+def list_recent_predictions(
+    limit: int = 12,
+    _: dict[str, Any] = Depends(get_current_user),
+) -> dict:
     bounded_limit = max(1, min(limit, 50))
     with db_session() as conn:
         rows = conn.execute(
@@ -198,20 +212,26 @@ def list_recent_predictions(limit: int = 12) -> dict:
 
     items = []
     for row in rows:
+        features = json.loads(row["features_json"])
+        monthly = round(float(features.get("monthly_charges", 0.0)), 2)
+        prob = float(row["churn_probability"])
         items.append(
             {
                 "id": row["id"],
                 "customer_id": row["customer_id"],
                 "customer_name": row["customer_name"],
-                "churn_probability": row["churn_probability"],
-                "churn_probability_pct": round(row["churn_probability"] * 100, 2),
+                "churn_probability": prob,
+                "churn_probability_pct": round(prob * 100, 2),
                 "risk_level": row["risk_level"],
                 "prediction_label": row["prediction_label"],
+                "monthly_charges": monthly,
+                "monthly_revenue_at_risk": round(monthly * prob, 2),
+                "annual_revenue_at_risk": round(monthly * 12.0 * prob, 2),
                 "top_drivers": json.loads(row["top_drivers_json"]),
                 "shap_contributions": json.loads(row["shap_contributions_json"]),
                 "explanation_summary": row["explanation_summary"],
                 "recommendations": json.loads(row["recommendations_json"]),
-                "features": json.loads(row["features_json"]),
+                "features": features,
                 "created_at": row["created_at"],
             }
         )

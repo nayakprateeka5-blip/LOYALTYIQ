@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import json
-from typing import Optional
+from typing import Any, Optional
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 
+from app.auth import get_current_user
 from app.database import db_session
 from app.ml.train import ALL_FEATURES
 from app.routers.analyze import run_and_persist_analysis
@@ -33,6 +34,7 @@ def list_customers(
     sort_dir: str = Query("desc"),
     limit: int = Query(50, ge=1, le=300),
     offset: int = Query(0, ge=0),
+    _: dict[str, Any] = Depends(get_current_user),
 ) -> dict:
     order_col = sort_by if sort_by in ALLOWED_SORT_FIELDS else "churn_probability"
     order_dir = "ASC" if sort_dir.lower() == "asc" else "DESC"
@@ -83,7 +85,10 @@ def list_customers(
 
 
 @router.get("/{customer_id}")
-def get_customer_detail(customer_id: str) -> dict:
+def get_customer_detail(
+    customer_id: str,
+    _: dict[str, Any] = Depends(get_current_user),
+) -> dict:
     with db_session() as conn:
         row = conn.execute(
             "SELECT * FROM customers WHERE customer_id = ?",
@@ -146,7 +151,11 @@ def get_customer_detail(customer_id: str) -> dict:
 
 
 @router.post("/{customer_id}/analyze")
-def analyze_existing_customer(customer_id: str, save_recommendation: bool = False) -> dict:
+def analyze_existing_customer(
+    customer_id: str,
+    save_recommendation: bool = False,
+    _: dict[str, Any] = Depends(get_current_user),
+) -> dict:
     with db_session() as conn:
         row = conn.execute(
             "SELECT * FROM customers WHERE customer_id = ?",

@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
-from typing import Optional
+from typing import Any, Optional
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Depends, Query
 
+from app.auth import get_current_user
 from app.database import db_session
 from app.ml.predictor import predictor_service
 
@@ -13,7 +14,7 @@ router = APIRouter(prefix="/analytics", tags=["Dashboard & Analytics"])
 
 
 @router.get("/overview")
-def get_dashboard_overview() -> dict:
+def get_dashboard_overview(_: dict[str, Any] = Depends(get_current_user)) -> dict:
     """Return live dashboard KPIs, risk distribution, trend snapshots, and retention performance."""
     predictor_service.ensure_loaded()
     with db_session() as conn:
@@ -120,6 +121,7 @@ def get_analytics_breakdown(
     risk_level: Optional[str] = Query("all"),
     contract: Optional[str] = Query("all"),
     internet_service: Optional[str] = Query("all"),
+    _: dict[str, Any] = Depends(get_current_user),
 ) -> dict:
     """Interactive segmentation & cohort analytics computed directly from SQLite customers."""
     clauses = []

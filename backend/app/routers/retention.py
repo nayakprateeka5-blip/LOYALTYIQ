@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import json
 from datetime import datetime, timezone
-from typing import Optional
+from typing import Any, Optional
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 
+from app.auth import get_current_user, require_reviewer
 from app.config import AUTHORIZED_REVIEWERS
 from app.database import db_session
 from app.schemas import RetentionActionCreate, RetentionDecisionRequest
@@ -46,6 +47,7 @@ def list_retention_actions(
     status: Optional[str] = Query("all"),
     risk_level: Optional[str] = Query("all"),
     search: Optional[str] = Query(None, max_length=100),
+    _: dict[str, Any] = Depends(get_current_user),
 ) -> dict:
     clauses = []
     params: list = []
@@ -99,7 +101,10 @@ def list_retention_actions(
 
 
 @router.post("/actions", status_code=201)
-def create_retention_action(payload: RetentionActionCreate) -> dict:
+def create_retention_action(
+    payload: RetentionActionCreate,
+    _: dict[str, Any] = Depends(get_current_user),
+) -> dict:
     created_at = datetime.now(timezone.utc).isoformat()
     with db_session() as conn:
         cur = conn.execute(
@@ -151,7 +156,7 @@ def create_retention_action(payload: RetentionActionCreate) -> dict:
 
 
 @router.get("/summary")
-def get_retention_summary() -> dict:
+def get_retention_summary(_: dict[str, Any] = Depends(get_current_user)) -> dict:
     with db_session() as conn:
         counts = conn.execute(
             """
@@ -213,9 +218,15 @@ def get_retention_summary() -> dict:
 
 
 @router.patch("/actions/{action_id}/decision")
-def decide_retention_action(action_id: int, decision_req: RetentionDecisionRequest) -> dict:
+def decide_retention_action(
+    action_id: int,
+    decision_req: RetentionDecisionRequest,
+    current_user: dict[str, Any] = Depends(require_reviewer),
+) -> dict:
     """Record an authorized human reviewer's approval or rejection with full audit logging."""
     reviewed_at = datetime.now(timezone.utc).isoformat()
+    actor_name = current_user["full_name"]
+    actor_role = current_user["role"]
     with db_session() as conn:
         row = conn.execute(
             "SELECT * FROM retention_actions WHERE id = ?",
@@ -234,8 +245,8 @@ def decide_retention_action(action_id: int, decision_req: RetentionDecisionReque
             """,
             (
                 decision_req.decision,
-                decision_req.reviewer_name,
-                decision_req.reviewer_role,
+                actor_name,
+                actor_role,
                 decision_req.reviewer_notes or "",
                 reviewed_at,
                 action_id,
@@ -256,8 +267,8 @@ def decide_retention_action(action_id: int, decision_req: RetentionDecisionReque
                 decision_req.decision,
                 previous_status,
                 decision_req.decision,
-                decision_req.reviewer_name,
-                decision_req.reviewer_role,
+                actor_name,
+                actor_role,
                 decision_req.reviewer_notes or f"Decision recorded as {decision_req.decision}.",
                 reviewed_at,
             ),

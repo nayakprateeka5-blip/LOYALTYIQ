@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any, Literal, Optional
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
+
+EMAIL_REGEX = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
 
 class CustomerFeatures(BaseModel):
@@ -31,6 +34,30 @@ class CustomerFeatures(BaseModel):
     ] = "Electronic check"
     monthly_charges: float = Field(..., gt=0, le=500.0)
     total_charges: float = Field(..., ge=0, le=50000.0)
+
+    @model_validator(mode="after")
+    def normalize_dependent_service_fields(self) -> "CustomerFeatures":
+        if self.phone_service == "No":
+            self.multiple_lines = "No phone service"
+        elif self.multiple_lines == "No phone service":
+            self.multiple_lines = "No"
+
+        internet_addons = (
+            "online_security",
+            "online_backup",
+            "device_protection",
+            "tech_support",
+            "streaming_tv",
+            "streaming_movies",
+        )
+        if self.internet_service == "No":
+            for field in internet_addons:
+                setattr(self, field, "No internet service")
+        else:
+            for field in internet_addons:
+                if getattr(self, field) == "No internet service":
+                    setattr(self, field, "No")
+        return self
 
 
 class AnalyzeRequest(CustomerFeatures):
@@ -70,6 +97,9 @@ class AnalyzeResponse(BaseModel):
     churn_probability_pct: float
     risk_level: Literal["High", "Medium", "Low"]
     prediction_label: Literal["Likely to Churn", "Likely to Retain"]
+    monthly_charges: float
+    monthly_revenue_at_risk: float
+    annual_revenue_at_risk: float
     base_value: float
     shap_contributions: list[ShapFeatureContribution]
     top_positive_contributors: list[ShapFeatureContribution]
@@ -97,21 +127,105 @@ class RetentionActionCreate(BaseModel):
 
 class RetentionDecisionRequest(BaseModel):
     decision: Literal["approved", "rejected"]
-    reviewer_name: str = Field(..., min_length=2, max_length=120)
-    reviewer_role: str = Field("Authorized Retention Reviewer", min_length=2, max_length=100)
+    reviewer_name: Optional[str] = Field(None, max_length=120)
+    reviewer_role: Optional[str] = Field(None, max_length=100)
     reviewer_notes: Optional[str] = Field("", max_length=500)
 
-    @field_validator("reviewer_name")
+
+class RegisterRequest(BaseModel):
+    full_name: str = Field(..., min_length=2, max_length=120)
+    email: str = Field(..., min_length=5, max_length=160)
+    password: str = Field(..., min_length=8, max_length=128)
+    confirm_password: str = Field(..., min_length=8, max_length=128)
+
+    @field_validator("full_name")
     @classmethod
-    def validate_reviewer_name(cls, value: str) -> str:
-        cleaned = value.strip()
+    def clean_full_name(cls, v: str) -> str:
+        cleaned = v.strip()
         if len(cleaned) < 2:
-            raise ValueError("Authorized human reviewer name is required.")
+            raise ValueError("Full name must be at least 2 characters.")
         return cleaned
+
+    @field_validator("email")
+    @classmethod
+    def validate_email(cls, v: str) -> str:
+        cleaned = v.strip().lower()
+        if not EMAIL_REGEX.match(cleaned):
+            raise ValueError("Please enter a valid email address.")
+        return cleaned
+
+    @field_validator("password")
+    @classmethod
+    def validate_password_strength(cls, v: str) -> str:
+        if len(v) < 8:
+            raise ValueError("Password must be at least 8 characters long.")
+        if not any(ch.isalpha() for ch in v) or not any(ch.isdigit() for ch in v):
+            raise ValueError("Password must contain at least one letter and one number.")
+        return v
+
+    @model_validator(mode="after")
+    def passwords_match(self) -> "RegisterRequest":
+        if self.password != self.confirm_password:
+            raise ValueError("Password and Confirm Password do not match.")
+        return self
+
+
+class LoginRequest(BaseModel):
+    email: str = Field(..., min_length=5, max_length=160)
+    password: str = Field(..., min_length=1, max_length=128)
+    remember_me: bool = False
+
+    @field_validator("email")
+    @classmethod
+    def normalize_email(cls, v: str) -> str:
+        cleaned = v.strip().lower()
+        if not EMAIL_REGEX.match(cleaned):
+            raise ValueError("Please enter a valid email address.")
+        return cleaned
+
+
+class ForgotPasswordRequest(BaseModel):
+    email: str = Field(..., min_length=5, max_length=160)
+
+    @field_validator("email")
+    @classmethod
+    def normalize_email(cls, v: str) -> str:
+        cleaned = v.strip().lower()
+        if not EMAIL_REGEX.match(cleaned):
+            raise ValueError("Please enter a valid email address.")
+        return cleaned
+
+
+class ResetPasswordRequest(BaseModel):
+    email: str = Field(..., min_length=5, max_length=160)
+    reset_code: str = Field(..., min_length=4, max_length=32)
+    new_password: str = Field(..., min_length=8, max_length=128)
+    confirm_password: str = Field(..., min_length=8, max_length=128)
+
+    @field_validator("email")
+    @classmethod
+    def normalize_email(cls, v: str) -> str:
+        return v.strip().lower()
+
+    @field_validator("new_password")
+    @classmethod
+    def validate_new_password(cls, v: str) -> str:
+        if len(v) < 8 or not any(c.isalpha() for c in v) or not any(c.isdigit() for c in v):
+            raise ValueError("Password must be at least 8 characters and include a letter and a number.")
+        return v
+
+    @model_validator(mode="after")
+    def passwords_match(self) -> "ResetPasswordRequest":
+        if self.new_password != self.confirm_password:
+            raise ValueError("New Password and Confirm Password do not match.")
+        return self
+
+
+class UserRoleUpdateRequest(BaseModel):
+    role: Literal["Admin", "Authorized Reviewer"]
 
 
 class ApiResponse(BaseModel):
     status: str = "ok"
     data: Any
     meta: Optional[dict[str, Any]] = None
-

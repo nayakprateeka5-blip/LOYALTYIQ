@@ -5,6 +5,7 @@ from __future__ import annotations
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
+from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -12,7 +13,7 @@ from fastapi.responses import JSONResponse
 from app.config import APP_NAME, APP_TAGLINE, APP_VERSION, CORS_ORIGINS
 from app.database import init_db
 from app.ml.predictor import predictor_service
-from app.routers import analytics, analyze, customers, health, retention
+from app.routers import analytics, analyze, auth, customers, health, retention
 from app.seed import seed_database_if_empty
 
 
@@ -47,12 +48,13 @@ async def validation_exception_handler(_: Request, exc: RequestValidationError) 
         content={
             "status": "error",
             "error": "Validation failed",
-            "details": exc.errors(),
+            "details": jsonable_encoder(exc.errors()),
         },
     )
 
 
 app.include_router(health.router)
+app.include_router(auth.router)
 app.include_router(analyze.router)
 app.include_router(customers.router)
 app.include_router(retention.router)

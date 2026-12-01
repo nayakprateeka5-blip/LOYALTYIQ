@@ -1,29 +1,67 @@
-import React from 'react';
-import { CheckCircle2, Cpu, Database, RefreshCw, ShieldCheck } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import {
+  CheckCircle2,
+  Cpu,
+  Database,
+  LogOut,
+  RefreshCw,
+  ShieldCheck,
+  UserCheck,
+  Users,
+} from 'lucide-react';
+import { extractErrorMessage, loyaltyApi } from '../services/api';
 
 export default function SettingsPage({
   systemHealth,
   modelInfo,
-  reviewerName,
-  reviewerRole,
-  onReviewerChange,
+  user,
   onRefreshHealth,
+  onLogout,
 }) {
   const metrics = modelInfo?.metrics || {};
-  const reviewers = modelInfo?.authorized_reviewers || [
-    'Elena Vance (Retention Lead)',
-    'Marcus Chen (VP Customer Success)',
-    'Priya Nair (Senior Risk Analyst)',
-    'Admin Reviewer',
-  ];
+  const isAdmin = user?.role === 'Admin';
+  const [teamUsers, setTeamUsers] = useState([]);
+  const [loadingUsers, setLoadingUsers] = useState(false);
+  const [roleNotice, setRoleNotice] = useState('');
+  const [roleError, setRoleError] = useState('');
+
+  const loadTeamUsers = async () => {
+    if (!isAdmin) return;
+    setLoadingUsers(true);
+    setRoleError('');
+    try {
+      const users = await loyaltyApi.listUsers();
+      setTeamUsers(users);
+    } catch (err) {
+      setRoleError(extractErrorMessage(err));
+    } finally {
+      setLoadingUsers(false);
+    }
+  };
+
+  useEffect(() => {
+    loadTeamUsers();
+  }, [isAdmin]);
+
+  const handleRoleChange = async (userId, nextRole) => {
+    setRoleError('');
+    setRoleNotice('');
+    try {
+      const updated = await loyaltyApi.updateUserRole(userId, nextRole);
+      setTeamUsers((prev) => prev.map((u) => (u.id === userId ? updated : u)));
+      setRoleNotice(`Updated ${updated.full_name} to role "${updated.role}".`);
+    } catch (err) {
+      setRoleError(extractErrorMessage(err));
+    }
+  };
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
       <div className="page-header">
         <div>
-          <h1 className="page-title">Platform Settings & Model Governance</h1>
+          <h1 className="page-title">Settings, User Profile &amp; Governance</h1>
           <p className="page-subtitle">
-            Manage authorized reviewer identity, inspect XGBoost + SHAP diagnostics, and verify backend connectivity.
+            Review your authenticated profile, manage role access, and inspect XGBoost + SHAP diagnostics.
           </p>
         </div>
         <button className="btn btn-secondary" onClick={onRefreshHealth}>
@@ -36,42 +74,40 @@ export default function SettingsPage({
         <div className="panel">
           <div className="panel-header">
             <div className="panel-title">
-              <ShieldCheck size={17} color="#10b981" />
-              Authorized Human Reviewer Profile
+              <UserCheck size={17} color="#10b981" />
+              Authenticated User Profile
             </div>
+            <button className="btn btn-reject btn-sm" onClick={onLogout}>
+              <LogOut size={14} />
+              Sign Out
+            </button>
           </div>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-            <div className="field">
-              <label>Active Reviewer Identity (Audit Trail Attribution)</label>
-              <select
-                className="select"
-                value={reviewerName}
-                onChange={(e) => {
-                  const val = e.target.value;
-                  const match = val.match(/^(.*?)\s*\((.*?)\)$/);
-                  if (match) {
-                    onReviewerChange(match[1].trim(), match[2].trim());
-                  } else {
-                    onReviewerChange(val, 'Authorized Retention Reviewer');
-                  }
-                }}
-              >
-                {reviewers.map((r) => {
-                  const cleanName = r.split('(')[0].trim();
-                  return (
-                    <option key={r} value={r}>
-                      {r}
-                    </option>
-                  );
-                })}
-              </select>
+
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 10, fontSize: '0.86rem' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+              <span style={{ color: 'var(--text-secondary)' }}>Full Name</span>
+              <strong>{user?.full_name || '—'}</strong>
             </div>
-            <div className="field">
-              <label>Reviewer Role</label>
-              <input className="input" value={reviewerRole} readOnly />
+            <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+              <span style={{ color: 'var(--text-secondary)' }}>Email Address</span>
+              <span className="mono">{user?.email || '—'}</span>
             </div>
-            <div className="notice-banner">
-              Only authorized human reviewers selected here can approve or reject queued retention strategies in the Retention Center. All decisions are persisted to the SQLite audit log.
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <span style={{ color: 'var(--text-secondary)' }}>Assigned Role</span>
+              <span className={`badge ${isAdmin ? 'badge-medium' : 'badge-low'}`}>
+                <ShieldCheck size={12} />
+                {user?.role || 'Authorized Reviewer'}
+              </span>
+            </div>
+            <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+              <span style={{ color: 'var(--text-secondary)' }}>Last Sign-In</span>
+              <span>
+                {user?.last_login_at ? new Date(user.last_login_at).toLocaleString() : 'Active session'}
+              </span>
+            </div>
+
+            <div className="notice-banner" style={{ marginTop: 8 }}>
+              All Retention Center approvals and rejections are attributed directly to your authenticated account in the persistent SQLite audit log.
             </div>
           </div>
         </div>
@@ -80,14 +116,14 @@ export default function SettingsPage({
           <div className="panel-header">
             <div className="panel-title">
               <Database size={17} color="#3b82f6" />
-              System Health & Runtime Diagnostics
+              System Health &amp; Runtime Diagnostics
             </div>
           </div>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 10, fontSize: '0.85rem' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between' }}>
               <span style={{ color: 'var(--text-secondary)' }}>FastAPI Service</span>
               <span style={{ color: '#6ee7b7', display: 'flex', alignItems: 'center', gap: 5 }}>
-                <CheckCircle2 size={14} /> {systemHealth?.service || 'LOYALTYIQ'} v{systemHealth?.version || '1.0.0'}
+                <CheckCircle2 size={14} /> {systemHealth?.service || 'LOYALTYIQ'} v{systemHealth?.version || '1.1.0'}
               </span>
             </div>
             <div style={{ display: 'flex', justifyContent: 'space-between' }}>
@@ -110,11 +146,80 @@ export default function SettingsPage({
         </div>
       </div>
 
+      {isAdmin && (
+        <div className="panel">
+          <div className="panel-header">
+            <div>
+              <div className="panel-title">
+                <Users size={17} color="#a78bfa" />
+                Admin Role &amp; Access Management
+              </div>
+              <div className="panel-subtitle">
+                Manage platform access roles between Admin and Authorized Reviewer
+              </div>
+            </div>
+          </div>
+
+          {roleError && <div className="error-banner" style={{ marginBottom: 12 }}>{roleError}</div>}
+          {roleNotice && (
+            <div className="success-banner" style={{ marginBottom: 12 }}>
+              <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <CheckCircle2 size={15} />
+                {roleNotice}
+              </span>
+            </div>
+          )}
+
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Full Name</th>
+                  <th>Email Address</th>
+                  <th>Role</th>
+                  <th>Last Login</th>
+                </tr>
+              </thead>
+              <tbody>
+                {loadingUsers ? (
+                  <tr>
+                    <td colSpan={4} style={{ textAlign: 'center', color: 'var(--text-secondary)' }}>
+                      Loading team accounts...
+                    </td>
+                  </tr>
+                ) : (
+                  teamUsers.map((u) => (
+                    <tr key={u.id}>
+                      <td style={{ fontWeight: 600 }}>{u.full_name}</td>
+                      <td className="mono">{u.email}</td>
+                      <td>
+                        <select
+                          className="select"
+                          value={u.role}
+                          disabled={u.id === user?.id}
+                          onChange={(e) => handleRoleChange(u.id, e.target.value)}
+                        >
+                          <option value="Admin">Admin</option>
+                          <option value="Authorized Reviewer">Authorized Reviewer</option>
+                        </select>
+                      </td>
+                      <td style={{ color: 'var(--text-secondary)', fontSize: '0.8rem' }}>
+                        {u.last_login_at ? new Date(u.last_login_at).toLocaleString() : 'Never'}
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
       <div className="panel">
         <div className="panel-header">
           <div className="panel-title">
             <Cpu size={17} color="#a78bfa" />
-            Trained Model Evaluation Metrics & Risk Thresholds
+            Trained Model Evaluation Metrics &amp; Risk Thresholds
           </div>
         </div>
         <div className="kpi-grid">
@@ -147,4 +252,3 @@ export default function SettingsPage({
     </div>
   );
 }
-

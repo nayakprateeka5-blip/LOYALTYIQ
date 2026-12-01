@@ -63,8 +63,8 @@ export default function RetentionCenterPage({
     try {
       const updated = await loyaltyApi.decideRetentionAction(action.id, {
         decision,
-        reviewer_name: reviewerName || 'Admin Reviewer',
-        reviewer_role: reviewerRole || 'Retention Lead',
+        reviewer_name: reviewerName,
+        reviewer_role: reviewerRole,
         reviewer_notes: decisionNotes,
       });
       setDecisionModal(null);

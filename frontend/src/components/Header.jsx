@@ -1,5 +1,14 @@
 import React, { useState } from 'react';
-import { Bell, BrainCircuit, Menu, Search, ShieldCheck } from 'lucide-react';
+import {
+  Bell,
+  BrainCircuit,
+  ChevronDown,
+  LogOut,
+  Menu,
+  Search,
+  Settings,
+  ShieldCheck,
+} from 'lucide-react';
 
 export default function Header({
   searchQuery,
@@ -8,14 +17,20 @@ export default function Header({
   systemHealth,
   pendingActionsCount,
   recentActivities = [],
-  reviewerName,
+  user,
   onToggleMobileMenu,
   onNavigateRetention,
+  onNavigateSettings,
+  onLogout,
 }) {
   const [notifOpen, setNotifOpen] = useState(false);
+  const [profileOpen, setProfileOpen] = useState(false);
   const isOnline = Boolean(systemHealth?.model_loaded && systemHealth?.database_connected);
 
-  const initials = (reviewerName || 'Admin')
+  const displayName = user?.full_name || 'Authenticated User';
+  const displayRole = user?.role || 'Authorized Reviewer';
+
+  const initials = displayName
     .split(' ')
     .filter(Boolean)
     .slice(0, 2)
@@ -78,7 +93,10 @@ export default function Header({
         <div style={{ position: 'relative' }}>
           <button
             className="icon-button"
-            onClick={() => setNotifOpen((prev) => !prev)}
+            onClick={() => {
+              setNotifOpen((prev) => !prev);
+              setProfileOpen(false);
+            }}
             aria-label="Notifications"
           >
             <Bell size={17} />
@@ -138,18 +156,69 @@ export default function Header({
           )}
         </div>
 
-        <div className="profile-chip">
-          <div className="profile-avatar">{initials || 'AR'}</div>
-          <div>
-            <div className="profile-name">{reviewerName || 'Admin Reviewer'}</div>
-            <div className="profile-role" style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-              <ShieldCheck size={11} color="#10b981" />
-              Authorized Reviewer
+        <div style={{ position: 'relative' }}>
+          <button
+            type="button"
+            className="profile-chip"
+            style={{ cursor: 'pointer' }}
+            onClick={() => {
+              setProfileOpen((prev) => !prev);
+              setNotifOpen(false);
+            }}
+            aria-label="User profile menu"
+          >
+            <div className="profile-avatar">{initials || 'LQ'}</div>
+            <div style={{ textAlign: 'left' }}>
+              <div className="profile-name">{displayName}</div>
+              <div className="profile-role" style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                <ShieldCheck size={11} color="#10b981" />
+                {displayRole}
+              </div>
             </div>
-          </div>
+            <ChevronDown size={14} color="#94a3b8" />
+          </button>
+
+          {profileOpen && (
+            <div className="popover-menu" style={{ width: 270 }}>
+              <div style={{ paddingBottom: 10, borderBottom: '1px solid var(--border-subtle)' }}>
+                <div style={{ fontWeight: 700, fontSize: '0.88rem' }}>{displayName}</div>
+                <div style={{ fontSize: '0.76rem', color: 'var(--text-secondary)', marginTop: 2 }}>
+                  {user?.email}
+                </div>
+                <div style={{ marginTop: 6 }}>
+                  <span className={`badge ${displayRole === 'Admin' ? 'badge-medium' : 'badge-low'}`}>
+                    {displayRole}
+                  </span>
+                </div>
+              </div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 10 }}>
+                <button
+                  className="btn btn-secondary btn-sm"
+                  style={{ justifyContent: 'flex-start' }}
+                  onClick={() => {
+                    setProfileOpen(false);
+                    onNavigateSettings?.();
+                  }}
+                >
+                  <Settings size={14} />
+                  Profile &amp; Settings
+                </button>
+                <button
+                  className="btn btn-reject btn-sm"
+                  style={{ justifyContent: 'flex-start' }}
+                  onClick={() => {
+                    setProfileOpen(false);
+                    onLogout?.();
+                  }}
+                >
+                  <LogOut size={14} />
+                  Sign Out
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       </div>
     </header>
   );
 }
-

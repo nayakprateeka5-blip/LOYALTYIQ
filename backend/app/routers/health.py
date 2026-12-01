@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from fastapi import APIRouter
+from typing import Any
+from fastapi import APIRouter, Depends
 
+from app.auth import get_current_user
 from app.config import APP_NAME, APP_TAGLINE, APP_VERSION, AUTHORIZED_REVIEWERS, ENV
 from app.database import db_session
 from app.ml.predictor import predictor_service
@@ -37,7 +39,7 @@ def health_check() -> dict:
 
 
 @router.get("/model/info")
-def get_model_info() -> dict:
+def get_model_info(_: dict[str, Any] = Depends(get_current_user)) -> dict:
     predictor_service.ensure_loaded()
     return {
         "status": "ok",

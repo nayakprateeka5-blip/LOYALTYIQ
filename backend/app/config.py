@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import secrets
 from pathlib import Path
 from dotenv import load_dotenv
 
@@ -11,7 +12,7 @@ load_dotenv(BASE_DIR / ".env")
 
 APP_NAME = "LOYALTYIQ"
 APP_TAGLINE = "Predict. Explain. Retain."
-APP_VERSION = "1.0.0"
+APP_VERSION = "1.1.0"
 
 ENV = os.getenv("LOYALTYIQ_ENV", "development")
 DB_PATH = Path(os.getenv("LOYALTYIQ_DB_PATH", str(BASE_DIR / "data" / "loyaltyiq.db")))
@@ -28,7 +29,17 @@ CORS_ORIGINS = [
     origin.strip()
     for origin in os.getenv(
         "LOYALTYIQ_CORS_ORIGINS",
-        "http://localhost:5173,http://127.0.0.1:5173,http://localhost:4173,http://127.0.0.1:4173",
+        ",".join(
+            [
+                "https://loyaltyiq-frontend.onrender.com",
+                "http://localhost:5173",
+                "http://127.0.0.1:5173",
+                "http://localhost:5174",
+                "http://127.0.0.1:5174",
+                "http://localhost:4173",
+                "http://127.0.0.1:4173",
+            ]
+        ),
     ).split(",")
     if origin.strip()
 ]
@@ -37,7 +48,7 @@ AUTHORIZED_REVIEWERS = [
     r.strip()
     for r in os.getenv(
         "LOYALTYIQ_AUTHORIZED_REVIEWERS",
-        "Elena Vance (Retention Lead),Marcus Chen (VP Customer Success),Priya Nair (Senior Risk Analyst),Admin Reviewer",
+        "Elena Vance (Authorized Reviewer),Marcus Chen (Admin),Priya Nair (Authorized Reviewer)",
     ).split(",")
     if r.strip()
 ]
@@ -45,3 +56,20 @@ AUTHORIZED_REVIEWERS = [
 HIGH_RISK_THRESHOLD = float(os.getenv("LOYALTYIQ_HIGH_RISK_THRESHOLD", "0.65"))
 MEDIUM_RISK_THRESHOLD = float(os.getenv("LOYALTYIQ_MEDIUM_RISK_THRESHOLD", "0.35"))
 
+AUTH_TOKEN_TTL_HOURS = int(os.getenv("LOYALTYIQ_TOKEN_TTL_HOURS", "12"))
+AUTH_REMEMBER_TTL_DAYS = int(os.getenv("LOYALTYIQ_REMEMBER_TTL_DAYS", "14"))
+
+
+def get_auth_secret_key() -> str:
+    env_secret = os.getenv("LOYALTYIQ_SECRET_KEY", "").strip()
+    if env_secret:
+        return env_secret
+    secret_file = BASE_DIR / "data" / ".auth_secret"
+    secret_file.parent.mkdir(parents=True, exist_ok=True)
+    if secret_file.exists():
+        stored = secret_file.read_text(encoding="utf-8").strip()
+        if stored:
+            return stored
+    generated = secrets.token_urlsafe(48)
+    secret_file.write_text(generated, encoding="utf-8")
+    return generated

@@ -7,6 +7,7 @@ from datetime import datetime, timedelta, timezone
 
 import pandas as pd
 
+from app.auth import hash_password
 from app.config import DATASET_PATH
 from app.database import db_session
 from app.ml.predictor import predictor_service
@@ -14,8 +15,29 @@ from app.ml.recommendations import generate_recommendations
 from app.ml.train import ALL_FEATURES, train_and_save_artifacts
 
 
+def seed_default_users() -> None:
+    """Ensure initial Admin and Authorized Reviewer accounts exist for login."""
+    now_iso = datetime.now(timezone.utc).isoformat()
+    with db_session() as conn:
+        user_count = conn.execute("SELECT COUNT(*) FROM users").fetchone()[0]
+        if user_count > 0:
+            return
+        defaults = [
+            ("Marcus Chen", "admin@loyaltyiq.ai", hash_password("Admin@1234"), "Admin"),
+            ("Elena Vance", "reviewer@loyaltyiq.ai", hash_password("Reviewer@1234"), "Authorized Reviewer"),
+        ]
+        conn.executemany(
+            """
+            INSERT INTO users (full_name, email, password_hash, role, is_active, created_at)
+            VALUES (?, ?, ?, ?, 1, ?)
+            """,
+            [(name, email, pw_hash, role, now_iso) for name, email, pw_hash, role in defaults],
+        )
+
+
 def seed_database_if_empty() -> None:
     """Populate SQLite with scored customers, initial predictions, sample trend snapshots, and retention actions."""
+    seed_default_users()
     predictor_service.ensure_loaded()
     if not DATASET_PATH.exists():
         train_and_save_artifacts(force_retrain=True)
