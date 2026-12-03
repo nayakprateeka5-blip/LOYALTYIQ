@@ -63,6 +63,8 @@ apiClient.interceptors.response.use(
     const isAuthEndpoint =
       reqUrl.includes('/auth/login') ||
       reqUrl.includes('/auth/register') ||
+      reqUrl.includes('/auth/verify-otp') ||
+      reqUrl.includes('/auth/resend-otp') ||
       reqUrl.includes('/auth/forgot-password') ||
       reqUrl.includes('/auth/reset-password');
     if (error?.response?.status === 401 && !isAuthEndpoint) {
@@ -98,6 +100,8 @@ export const loyaltyApi = {
 
   register: (payload) => apiClient.post('/auth/register', payload).then((r) => r.data.data),
   login: (payload) => apiClient.post('/auth/login', payload).then((r) => r.data.data),
+  verifyOtp: (payload) => apiClient.post('/auth/verify-otp', payload).then((r) => r.data.data),
+  resendOtp: (payload) => apiClient.post('/auth/resend-otp', payload).then((r) => r.data.data),
   logout: () => apiClient.post('/auth/logout').then((r) => r.data.data),
   getMe: () => apiClient.get('/auth/me').then((r) => r.data.data),
   forgotPassword: (payload) =>

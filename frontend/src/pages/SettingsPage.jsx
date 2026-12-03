@@ -90,7 +90,14 @@ export default function SettingsPage({
             </div>
             <div style={{ display: 'flex', justifyContent: 'space-between' }}>
               <span style={{ color: 'var(--text-secondary)' }}>Email Address</span>
-              <span className="mono">{user?.email || '—'}</span>
+              <span className="mono" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                {user?.email || '—'}
+                {user?.is_verified && (
+                  <span className="badge badge-low" style={{ fontSize: '0.68rem', padding: '2px 7px' }}>
+                    Verified
+                  </span>
+                )}
+              </span>
             </div>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <span style={{ color: 'var(--text-secondary)' }}>Assigned Role</span>

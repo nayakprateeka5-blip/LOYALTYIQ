@@ -28,8 +28,8 @@ def seed_default_users() -> None:
         ]
         conn.executemany(
             """
-            INSERT INTO users (full_name, email, password_hash, role, is_active, created_at)
-            VALUES (?, ?, ?, ?, 1, ?)
+            INSERT INTO users (full_name, email, password_hash, role, is_active, is_verified, created_at)
+            VALUES (?, ?, ?, ?, 1, 1, ?)
             """,
             [(name, email, pw_hash, role, now_iso) for name, email, pw_hash, role in defaults],
         )

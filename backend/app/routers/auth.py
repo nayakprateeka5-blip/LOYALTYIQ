@@ -1,33 +1,80 @@
-"""Authentication, registration, password reset, and role management endpoints."""
+"""Authentication, Gmail/SMTP 6-digit OTP verification, password reset, and role management."""
 
 from __future__ import annotations
 
+import hmac
 import secrets
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, status
 
+from app import config
 from app.auth import (
     create_access_token,
     get_current_user,
+    hash_otp_code,
     hash_password,
     hash_reset_token,
     require_admin,
     serialize_user,
     verify_password,
 )
-from app.config import ENV
 from app.database import db_session
+from app.email_service import send_otp_email
 from app.schemas import (
     ForgotPasswordRequest,
     LoginRequest,
     RegisterRequest,
+    ResendOtpRequest,
     ResetPasswordRequest,
     UserRoleUpdateRequest,
+    VerifyOtpRequest,
 )
 
 router = APIRouter(prefix="/auth", tags=["Authentication"])
+MAX_OTP_ATTEMPTS = 5
+
+
+def _issue_and_send_otp(
+    conn,
+    user_id: int,
+    email: str,
+    full_name: str,
+    purpose: str,
+) -> dict[str, Any]:
+    now = datetime.now(timezone.utc)
+    expires_at = (now + timedelta(minutes=config.OTP_TTL_MINUTES)).isoformat()
+    raw_code = f"{secrets.randbelow(900000) + 100000}"
+
+    conn.execute(
+        "UPDATE email_otp_tokens SET used = 1 WHERE user_id = ? AND purpose = ? AND used = 0",
+        (user_id, purpose),
+    )
+    conn.execute(
+        """
+        INSERT INTO email_otp_tokens (user_id, purpose, otp_hash, attempts, expires_at, used, created_at)
+        VALUES (?, ?, ?, 0, ?, 0, ?)
+        """,
+        (user_id, purpose, hash_otp_code(user_id, purpose, raw_code), expires_at, now.isoformat()),
+    )
+
+    delivery = send_otp_email(email, full_name, raw_code, purpose)
+    result: dict[str, Any] = {
+        "verification_required": True,
+        "purpose": purpose,
+        "email": email,
+        "expires_in_minutes": config.OTP_TTL_MINUTES,
+        "delivery_mode": delivery["mode"],
+        "message": (
+            f"A 6-digit verification code has been sent to {email}."
+            if delivery["delivered"]
+            else f"Development mode: enter the 6-digit verification code for {email} below (configure Gmail SMTP for live delivery)."
+        ),
+    }
+    if not delivery["delivered"] and config.ENV == "development":
+        result["dev_otp_code"] = raw_code
+    return result
 
 
 @router.post("/register", status_code=status.HTTP_201_CREATED)
@@ -35,36 +82,42 @@ def register_user(payload: RegisterRequest) -> dict[str, Any]:
     now_iso = datetime.now(timezone.utc).isoformat()
     with db_session() as conn:
         existing = conn.execute(
-            "SELECT id FROM users WHERE LOWER(email) = LOWER(?)",
+            "SELECT * FROM users WHERE LOWER(email) = LOWER(?)",
             (payload.email,),
         ).fetchone()
+
         if existing:
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail="An account with this email address already exists.",
+            if existing["is_verified"]:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="An account with this email address already exists.",
+                )
+            # Unverified re-registration refreshes password & resends verification OTP
+            conn.execute(
+                "UPDATE users SET full_name = ?, password_hash = ? WHERE id = ?",
+                (payload.full_name, hash_password(payload.password), existing["id"]),
             )
+            user_id = existing["id"]
+        else:
+            pw_hash = hash_password(payload.password)
+            cur = conn.execute(
+                """
+                INSERT INTO users (full_name, email, password_hash, role, is_active, is_verified, created_at)
+                VALUES (?, ?, ?, 'Authorized Reviewer', 1, 0, ?)
+                """,
+                (payload.full_name, payload.email, pw_hash, now_iso),
+            )
+            user_id = cur.lastrowid
 
-        pw_hash = hash_password(payload.password)
-        cur = conn.execute(
-            """
-            INSERT INTO users (full_name, email, password_hash, role, is_active, created_at, last_login_at)
-            VALUES (?, ?, ?, 'Authorized Reviewer', 1, ?, ?)
-            """,
-            (payload.full_name, payload.email, pw_hash, now_iso, now_iso),
+        verification_payload = _issue_and_send_otp(
+            conn,
+            user_id=user_id,
+            email=payload.email,
+            full_name=payload.full_name,
+            purpose="register",
         )
-        user_row = conn.execute("SELECT * FROM users WHERE id = ?", (cur.lastrowid,)).fetchone()
 
-    user = serialize_user(user_row)
-    token, expires_at = create_access_token(user, remember_me=False)
-    return {
-        "status": "ok",
-        "data": {
-            "access_token": token,
-            "token_type": "bearer",
-            "expires_at": expires_at,
-            "user": user,
-        },
-    }
+    return {"status": "ok", "data": verification_payload}
 
 
 @router.post("/login")
@@ -85,9 +138,101 @@ def login_user(payload: LoginRequest) -> dict[str, Any]:
                 detail="This user account is deactivated.",
             )
 
+        is_verified = bool(user_row["is_verified"])
+        if not is_verified or config.REQUIRE_LOGIN_OTP:
+            purpose = "register" if not is_verified else "login"
+            verification_payload = _issue_and_send_otp(
+                conn,
+                user_id=user_row["id"],
+                email=user_row["email"],
+                full_name=user_row["full_name"],
+                purpose=purpose,
+            )
+            verification_payload["remember_me"] = payload.remember_me
+            return {"status": "ok", "data": verification_payload}
+
         now_iso = datetime.now(timezone.utc).isoformat()
+        conn.execute("UPDATE users SET last_login_at = ? WHERE id = ?", (now_iso, user_row["id"]))
+        updated_row = conn.execute("SELECT * FROM users WHERE id = ?", (user_row["id"],)).fetchone()
+
+    user = serialize_user(updated_row)
+    token, expires_at = create_access_token(user, remember_me=payload.remember_me)
+    return {
+        "status": "ok",
+        "data": {
+            "verification_required": False,
+            "access_token": token,
+            "token_type": "bearer",
+            "expires_at": expires_at,
+            "user": user,
+        },
+    }
+
+
+@router.post("/verify-otp")
+def verify_otp(payload: VerifyOtpRequest) -> dict[str, Any]:
+    now = datetime.now(timezone.utc)
+    now_iso = now.isoformat()
+
+    with db_session() as conn:
+        user_row = conn.execute(
+            "SELECT * FROM users WHERE LOWER(email) = LOWER(?)",
+            (payload.email,),
+        ).fetchone()
+        if not user_row or not user_row["is_active"]:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Invalid verification request.",
+            )
+
+        otp_row = conn.execute(
+            """
+            SELECT * FROM email_otp_tokens
+            WHERE user_id = ? AND purpose = ? AND used = 0
+            ORDER BY id DESC
+            LIMIT 1
+            """,
+            (user_row["id"], payload.purpose),
+        ).fetchone()
+
+        if not otp_row:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="No active verification code found. Please request a new code.",
+            )
+
+        if datetime.fromisoformat(otp_row["expires_at"]) < now:
+            conn.execute("UPDATE email_otp_tokens SET used = 1 WHERE id = ?", (otp_row["id"],))
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Verification code expired. Please click Resend Code.",
+            )
+
+        expected_hash = otp_row["otp_hash"]
+        actual_hash = hash_otp_code(user_row["id"], payload.purpose, payload.otp_code)
+        if not hmac.compare_digest(actual_hash, expected_hash):
+            next_attempts = otp_row["attempts"] + 1
+            if next_attempts >= MAX_OTP_ATTEMPTS:
+                conn.execute(
+                    "UPDATE email_otp_tokens SET attempts = ?, used = 1 WHERE id = ?",
+                    (next_attempts, otp_row["id"]),
+                )
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Too many incorrect attempts. Please request a new verification code.",
+                )
+            conn.execute(
+                "UPDATE email_otp_tokens SET attempts = ? WHERE id = ?",
+                (next_attempts, otp_row["id"]),
+            )
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail=f"Incorrect 6-digit verification code ({MAX_OTP_ATTEMPTS - next_attempts} attempts remaining).",
+            )
+
+        conn.execute("UPDATE email_otp_tokens SET used = 1 WHERE id = ?", (otp_row["id"],))
         conn.execute(
-            "UPDATE users SET last_login_at = ? WHERE id = ?",
+            "UPDATE users SET is_verified = 1, last_login_at = ? WHERE id = ?",
             (now_iso, user_row["id"]),
         )
         updated_row = conn.execute("SELECT * FROM users WHERE id = ?", (user_row["id"],)).fetchone()
@@ -97,12 +242,35 @@ def login_user(payload: LoginRequest) -> dict[str, Any]:
     return {
         "status": "ok",
         "data": {
+            "verification_required": False,
             "access_token": token,
             "token_type": "bearer",
             "expires_at": expires_at,
             "user": user,
         },
     }
+
+
+@router.post("/resend-otp")
+def resend_otp(payload: ResendOtpRequest) -> dict[str, Any]:
+    with db_session() as conn:
+        user_row = conn.execute(
+            "SELECT * FROM users WHERE LOWER(email) = LOWER(?)",
+            (payload.email,),
+        ).fetchone()
+        if not user_row or not user_row["is_active"]:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Account not found.",
+            )
+        verification_payload = _issue_and_send_otp(
+            conn,
+            user_id=user_row["id"],
+            email=user_row["email"],
+            full_name=user_row["full_name"],
+            purpose=payload.purpose,
+        )
+    return {"status": "ok", "data": verification_payload}
 
 
 @router.get("/me")
@@ -116,7 +284,11 @@ def logout_user(current_user: dict[str, Any] = Depends(get_current_user)) -> dic
     jti = current_user.get("_jti")
     exp_ts = current_user.get("_exp")
     if jti:
-        exp_iso = datetime.fromtimestamp(exp_ts, tz=timezone.utc).isoformat() if exp_ts else datetime.now(timezone.utc).isoformat()
+        exp_iso = (
+            datetime.fromtimestamp(exp_ts, tz=timezone.utc).isoformat()
+            if exp_ts
+            else datetime.now(timezone.utc).isoformat()
+        )
         with db_session() as conn:
             conn.execute(
                 "INSERT OR IGNORE INTO revoked_tokens (jti, expires_at) VALUES (?, ?)",
@@ -128,12 +300,12 @@ def logout_user(current_user: dict[str, Any] = Depends(get_current_user)) -> dic
 @router.post("/forgot-password")
 def forgot_password(payload: ForgotPasswordRequest) -> dict[str, Any]:
     now = datetime.now(timezone.utc)
-    expires_at = (now + timedelta(minutes=15)).isoformat()
+    expires_at = (now + timedelta(minutes=config.OTP_TTL_MINUTES)).isoformat()
     dev_code = None
 
     with db_session() as conn:
         user_row = conn.execute(
-            "SELECT id, email FROM users WHERE LOWER(email) = LOWER(?)",
+            "SELECT id, email, full_name FROM users WHERE LOWER(email) = LOWER(?)",
             (payload.email,),
         ).fetchone()
         if user_row:
@@ -149,11 +321,12 @@ def forgot_password(payload: ForgotPasswordRequest) -> dict[str, Any]:
                 """,
                 (user_row["id"], hash_reset_token(raw_code), expires_at, now.isoformat()),
             )
-            if ENV == "development":
+            delivery = send_otp_email(user_row["email"], user_row["full_name"], raw_code, "reset")
+            if not delivery["delivered"] and config.ENV == "development":
                 dev_code = raw_code
 
     response_data: dict[str, Any] = {
-        "message": "If an account exists for that email address, a 15-minute verification reset code has been issued.",
+        "message": "If an account exists for that email address, a 6-digit verification reset code has been sent.",
     }
     if dev_code is not None:
         response_data["dev_reset_code"] = dev_code
@@ -190,7 +363,7 @@ def reset_password(payload: ResetPasswordRequest) -> dict[str, Any]:
             raise HTTPException(status_code=400, detail="Reset code has expired. Please request a new one.")
 
         conn.execute(
-            "UPDATE users SET password_hash = ? WHERE id = ?",
+            "UPDATE users SET password_hash = ?, is_verified = 1 WHERE id = ?",
             (hash_password(payload.new_password), user_row["id"]),
         )
         conn.execute(

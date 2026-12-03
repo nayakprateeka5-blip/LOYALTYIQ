@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   ArrowLeft,
   BrainCircuit,
@@ -7,6 +7,8 @@ import {
   EyeOff,
   KeyRound,
   Lock,
+  MailCheck,
+  RefreshCw,
   ShieldCheck,
   Sparkles,
 } from 'lucide-react';
@@ -59,6 +61,10 @@ export default function AuthPage({
   const [regPassword, setRegPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
 
+  const [otpChallenge, setOtpChallenge] = useState(null); // { email, purpose, rememberMe, message, devOtpCode }
+  const [otpCode, setOtpCode] = useState('');
+  const [resendCooldown, setResendCooldown] = useState(0);
+
   const [forgotEmail, setForgotEmail] = useState('');
   const [resetStep, setResetStep] = useState('request'); // 'request' | 'confirm'
   const [resetCode, setResetCode] = useState('');
@@ -73,15 +79,37 @@ export default function AuthPage({
 
   const isOnline = Boolean(systemHealth?.model_loaded && systemHealth?.database_connected);
 
+  useEffect(() => {
+    if (resendCooldown <= 0) return undefined;
+    const timer = setTimeout(() => setResendCooldown((prev) => Math.max(0, prev - 1)), 1000);
+    return () => clearTimeout(timer);
+  }, [resendCooldown]);
+
   const switchMode = (nextMode) => {
     setFieldErrors({});
     setServerError('');
     setSuccessMsg('');
+    setOtpChallenge(null);
+    setOtpCode('');
     if (nextMode === 'forgot') {
       setResetStep('request');
       setDevResetHint('');
     }
     onModeChange(nextMode);
+  };
+
+  const enterOtpChallenge = (data, rememberFlag) => {
+    setOtpChallenge({
+      email: data.email,
+      purpose: data.purpose,
+      rememberMe: Boolean(rememberFlag),
+      message: data.message,
+      deliveryMode: data.delivery_mode,
+      devOtpCode: data.dev_otp_code || '',
+    });
+    setOtpCode(data.dev_otp_code || '');
+    setResendCooldown(30);
+    setSuccessMsg(data.message);
   };
 
   const handleLogin = async (e) => {
@@ -94,13 +122,18 @@ export default function AuthPage({
 
     setSubmitting(true);
     setServerError('');
+    setSuccessMsg('');
     try {
       const data = await loyaltyApi.login({
         email: loginEmail.trim(),
         password: loginPassword,
         remember_me: rememberMe,
       });
-      onAuthSuccess(data, rememberMe);
+      if (data.verification_required) {
+        enterOtpChallenge(data, rememberMe);
+      } else {
+        onAuthSuccess(data, rememberMe);
+      }
     } catch (err) {
       setServerError(extractErrorMessage(err));
     } finally {
@@ -128,6 +161,7 @@ export default function AuthPage({
 
     setSubmitting(true);
     setServerError('');
+    setSuccessMsg('');
     try {
       const data = await loyaltyApi.register({
         full_name: fullName.trim(),
@@ -135,7 +169,55 @@ export default function AuthPage({
         password: regPassword,
         confirm_password: confirmPassword,
       });
-      onAuthSuccess(data, false);
+      if (data.verification_required) {
+        enterOtpChallenge(data, false);
+      } else {
+        onAuthSuccess(data, false);
+      }
+    } catch (err) {
+      setServerError(extractErrorMessage(err));
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleVerifyOtp = async (e) => {
+    e.preventDefault();
+    if (!otpChallenge) return;
+    const cleaned = otpCode.trim();
+    if (!/^\d{6}$/.test(cleaned)) {
+      setFieldErrors({ otpCode: 'Enter the 6-digit verification code sent to your email.' });
+      return;
+    }
+
+    setFieldErrors({});
+    setSubmitting(true);
+    setServerError('');
+    try {
+      const data = await loyaltyApi.verifyOtp({
+        email: otpChallenge.email,
+        otp_code: cleaned,
+        purpose: otpChallenge.purpose,
+        remember_me: otpChallenge.rememberMe,
+      });
+      onAuthSuccess(data, otpChallenge.rememberMe);
+    } catch (err) {
+      setServerError(extractErrorMessage(err));
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleResendOtp = async () => {
+    if (!otpChallenge || resendCooldown > 0) return;
+    setSubmitting(true);
+    setServerError('');
+    try {
+      const data = await loyaltyApi.resendOtp({
+        email: otpChallenge.email,
+        purpose: otpChallenge.purpose,
+      });
+      enterOtpChallenge(data, otpChallenge.rememberMe);
     } catch (err) {
       setServerError(extractErrorMessage(err));
     } finally {
@@ -224,25 +306,25 @@ export default function AuthPage({
             Intelligent Customer Retention &amp; Explainable AI
           </h1>
           <p style={{ color: 'var(--text-secondary)', fontSize: '0.96rem', marginTop: 14, maxWidth: 520, lineHeight: 1.6 }}>
-            Identify high-risk subscribers before they churn, inspect transparent SHAP feature contributions, and govern retention actions through authorized human review.
+            Identify high-risk subscribers before they churn, inspect transparent SHAP feature contributions, and govern retention actions through email-verified human review.
           </p>
 
           <div className="auth-feature-list">
             <div className="auth-feature-item">
-              <Sparkles size={18} color="#a78bfa" style={{ flexShrink: 0, marginTop: 2 }} />
+              <MailCheck size={18} color="#a78bfa" style={{ flexShrink: 0, marginTop: 2 }} />
               <div>
-                <div style={{ fontWeight: 600, fontSize: '0.9rem' }}>XGBoost Churn Scoring &amp; Revenue at Risk</div>
+                <div style={{ fontWeight: 600, fontSize: '0.9rem' }}>2-Step Email OTP Protection</div>
                 <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', marginTop: 2 }}>
-                  Predict probability, risk tier, and expected monthly/annual MRR exposure in real time.
+                  Every registration and sign-in requires a 6-digit verification code sent via Gmail SMTP.
                 </div>
               </div>
             </div>
             <div className="auth-feature-item">
-              <BrainCircuit size={18} color="#60a5fa" style={{ flexShrink: 0, marginTop: 2 }} />
+              <Sparkles size={18} color="#60a5fa" style={{ flexShrink: 0, marginTop: 2 }} />
               <div>
-                <div style={{ fontWeight: 600, fontSize: '0.9rem' }}>SHAP TreeExplainer Attribution</div>
+                <div style={{ fontWeight: 600, fontSize: '0.9rem' }}>XGBoost Churn Scoring &amp; Revenue at Risk</div>
                 <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', marginTop: 2 }}>
-                  Business-friendly explanations showing upward risk and protective retention drivers.
+                  Predict churn probability, risk tier, and expected monthly/annual MRR exposure in real time.
                 </div>
               </div>
             </div>
@@ -274,20 +356,28 @@ export default function AuthPage({
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 18 }}>
             <div>
               <h2 style={{ fontSize: '1.35rem', fontWeight: 700 }}>
-                {mode === 'login' && 'Sign in to LOYALTYIQ'}
-                {mode === 'register' && 'Create your account'}
-                {mode === 'forgot' && 'Reset your password'}
+                {otpChallenge
+                  ? 'Verify Your Email'
+                  : mode === 'login'
+                    ? 'Sign in to LOYALTYIQ'
+                    : mode === 'register'
+                      ? 'Create your account'
+                      : 'Reset your password'}
               </h2>
               <p style={{ fontSize: '0.82rem', color: 'var(--text-secondary)', marginTop: 4 }}>
-                {mode === 'login' && 'Access customer analytics, SHAP explanations, and the Retention Center.'}
-                {mode === 'register' && 'Register as an Authorized Reviewer to inspect predictions and govern retention.'}
-                {mode === 'forgot' && 'Verify your account email to issue a new password.'}
+                {otpChallenge
+                  ? `Enter the 6-digit verification code for ${otpChallenge.email}`
+                  : mode === 'login'
+                    ? 'Access customer analytics, SHAP explanations, and the Retention Center.'
+                    : mode === 'register'
+                      ? 'Register as an Authorized Reviewer with email verification.'
+                      : 'Verify your account email to issue a new password.'}
               </p>
             </div>
-            <Lock size={19} color="#a78bfa" />
+            {otpChallenge ? <MailCheck size={20} color="#a78bfa" /> : <Lock size={19} color="#a78bfa" />}
           </div>
 
-          {mode !== 'forgot' && (
+          {!otpChallenge && mode !== 'forgot' && (
             <div className="tabs-row" style={{ width: '100%', marginBottom: 18 }}>
               <button
                 type="button"
@@ -322,7 +412,64 @@ export default function AuthPage({
             </div>
           )}
 
-          {mode === 'login' && (
+          {otpChallenge ? (
+            <form onSubmit={handleVerifyOtp} style={{ display: 'flex', flexDirection: 'column', gap: 14 }} noValidate>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                style={{ alignSelf: 'flex-start' }}
+                onClick={() => {
+                  setOtpChallenge(null);
+                  setOtpCode('');
+                  setServerError('');
+                  setSuccessMsg('');
+                }}
+              >
+                <ArrowLeft size={14} />
+                Back
+              </button>
+
+              {otpChallenge.devOtpCode && (
+                <div className="notice-banner">
+                  <span>
+                    <strong>Development Mode Code:</strong>{' '}
+                    <span className="mono">{otpChallenge.devOtpCode}</span> (live Gmail SMTP activates automatically once configured in backend env vars)
+                  </span>
+                </div>
+              )}
+
+              <div className="field">
+                <label htmlFor="otp-code">6-Digit Verification Code</label>
+                <input
+                  id="otp-code"
+                  className="input mono"
+                  type="text"
+                  inputMode="numeric"
+                  maxLength={6}
+                  placeholder="Enter 6-digit code"
+                  value={otpCode}
+                  onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                  style={{ fontSize: '1.15rem', letterSpacing: '0.28em', textAlign: 'center' }}
+                />
+                {fieldErrors.otpCode && <span className="field-error">{fieldErrors.otpCode}</span>}
+              </div>
+
+              <button className="btn btn-primary" type="submit" disabled={submitting}>
+                <ShieldCheck size={16} />
+                {submitting ? 'Verifying...' : 'Verify & Access Dashboard'}
+              </button>
+
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                disabled={submitting || resendCooldown > 0}
+                onClick={handleResendOtp}
+              >
+                <RefreshCw size={13} />
+                {resendCooldown > 0 ? `Resend Code in ${resendCooldown}s` : 'Resend Verification Code'}
+              </button>
+            </form>
+          ) : mode === 'login' ? (
             <form onSubmit={handleLogin} style={{ display: 'flex', flexDirection: 'column', gap: 14 }} noValidate>
               <div className="field">
                 <label htmlFor="login-email">Email Address</label>
@@ -330,7 +477,7 @@ export default function AuthPage({
                   id="login-email"
                   className="input"
                   type="email"
-                  placeholder="name@company.com"
+                  placeholder="name@gmail.com"
                   value={loginEmail}
                   onChange={(e) => setLoginEmail(e.target.value)}
                   autoComplete="email"
@@ -375,7 +522,7 @@ export default function AuthPage({
               </div>
 
               <button className="btn btn-primary" type="submit" disabled={submitting} style={{ marginTop: 4 }}>
-                {submitting ? 'Signing in...' : 'Sign In'}
+                {submitting ? 'Sending Verification Code...' : 'Sign In with Email Verification'}
               </button>
 
               <div
@@ -418,9 +565,7 @@ export default function AuthPage({
                 </div>
               </div>
             </form>
-          )}
-
-          {mode === 'register' && (
+          ) : mode === 'register' ? (
             <form onSubmit={handleRegister} style={{ display: 'flex', flexDirection: 'column', gap: 14 }} noValidate>
               <div className="field">
                 <label htmlFor="reg-name">Full Name</label>
@@ -437,12 +582,12 @@ export default function AuthPage({
               </div>
 
               <div className="field">
-                <label htmlFor="reg-email">Email Address</label>
+                <label htmlFor="reg-email">Email Address (Gmail or Work Email)</label>
                 <input
                   id="reg-email"
                   className="input"
                   type="email"
-                  placeholder="elena@company.com"
+                  placeholder="name@gmail.com"
                   value={regEmail}
                   onChange={(e) => setRegEmail(e.target.value)}
                   autoComplete="email"
@@ -471,12 +616,10 @@ export default function AuthPage({
               />
 
               <button className="btn btn-primary" type="submit" disabled={submitting} style={{ marginTop: 4 }}>
-                {submitting ? 'Creating account...' : 'Create Account'}
+                {submitting ? 'Sending Verification Code...' : 'Register & Verify Email'}
               </button>
             </form>
-          )}
-
-          {mode === 'forgot' && (
+          ) : (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
               <button
                 type="button"
@@ -496,7 +639,7 @@ export default function AuthPage({
                       id="forgot-email"
                       className="input"
                       type="email"
-                      placeholder="name@company.com"
+                      placeholder="name@gmail.com"
                       value={forgotEmail}
                       onChange={(e) => setForgotEmail(e.target.value)}
                     />
@@ -504,7 +647,7 @@ export default function AuthPage({
                   </div>
                   <button className="btn btn-primary" type="submit" disabled={submitting}>
                     <KeyRound size={15} />
-                    {submitting ? 'Issuing Reset Code...' : 'Send Reset Code'}
+                    {submitting ? 'Sending Reset Code...' : 'Send Reset Code'}
                   </button>
                 </form>
               ) : (
@@ -513,7 +656,7 @@ export default function AuthPage({
                     <div className="notice-banner">
                       <span>
                         <strong>Development Verification Code:</strong>{' '}
-                        <span className="mono">{devResetHint}</span> (valid 15 minutes)
+                        <span className="mono">{devResetHint}</span> (valid 10 minutes)
                       </span>
                     </div>
                   )}

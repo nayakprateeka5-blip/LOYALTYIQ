@@ -45,6 +45,11 @@ def hash_reset_token(token: str) -> str:
     return hashlib.sha256(token.strip().encode("utf-8")).hexdigest()
 
 
+def hash_otp_code(user_id: int, purpose: str, code: str) -> str:
+    raw = f"{user_id}:{purpose}:{code.strip()}".encode("utf-8")
+    return hashlib.sha256(raw).hexdigest()
+
+
 def _b64url_encode(data: bytes) -> str:
     return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
 
@@ -112,6 +117,7 @@ def serialize_user(row) -> dict[str, Any]:
         "email": row["email"],
         "role": row["role"],
         "is_active": bool(row["is_active"]),
+        "is_verified": bool(row["is_verified"]) if "is_verified" in row.keys() else True,
         "created_at": row["created_at"],
         "last_login_at": row["last_login_at"],
     }

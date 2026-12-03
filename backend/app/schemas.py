@@ -225,6 +225,42 @@ class UserRoleUpdateRequest(BaseModel):
     role: Literal["Admin", "Authorized Reviewer"]
 
 
+class VerifyOtpRequest(BaseModel):
+    email: str = Field(..., min_length=5, max_length=160)
+    otp_code: str = Field(..., min_length=6, max_length=6)
+    purpose: Literal["register", "login"] = "login"
+    remember_me: bool = False
+
+    @field_validator("email")
+    @classmethod
+    def normalize_email(cls, v: str) -> str:
+        cleaned = v.strip().lower()
+        if not EMAIL_REGEX.match(cleaned):
+            raise ValueError("Please enter a valid email address.")
+        return cleaned
+
+    @field_validator("otp_code")
+    @classmethod
+    def validate_otp(cls, v: str) -> str:
+        cleaned = v.strip()
+        if not cleaned.isdigit() or len(cleaned) != 6:
+            raise ValueError("Verification code must be a 6-digit number.")
+        return cleaned
+
+
+class ResendOtpRequest(BaseModel):
+    email: str = Field(..., min_length=5, max_length=160)
+    purpose: Literal["register", "login"] = "login"
+
+    @field_validator("email")
+    @classmethod
+    def normalize_email(cls, v: str) -> str:
+        cleaned = v.strip().lower()
+        if not EMAIL_REGEX.match(cleaned):
+            raise ValueError("Please enter a valid email address.")
+        return cleaned
+
+
 class ApiResponse(BaseModel):
     status: str = "ok"
     data: Any

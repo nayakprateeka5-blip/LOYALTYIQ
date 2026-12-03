@@ -12,7 +12,7 @@ load_dotenv(BASE_DIR / ".env")
 
 APP_NAME = "LOYALTYIQ"
 APP_TAGLINE = "Predict. Explain. Retain."
-APP_VERSION = "1.1.0"
+APP_VERSION = "1.2.0"
 
 ENV = os.getenv("LOYALTYIQ_ENV", "development")
 DB_PATH = Path(os.getenv("LOYALTYIQ_DB_PATH", str(BASE_DIR / "data" / "loyaltyiq.db")))
@@ -58,6 +58,15 @@ MEDIUM_RISK_THRESHOLD = float(os.getenv("LOYALTYIQ_MEDIUM_RISK_THRESHOLD", "0.35
 
 AUTH_TOKEN_TTL_HOURS = int(os.getenv("LOYALTYIQ_TOKEN_TTL_HOURS", "12"))
 AUTH_REMEMBER_TTL_DAYS = int(os.getenv("LOYALTYIQ_REMEMBER_TTL_DAYS", "14"))
+
+# Gmail / SMTP Email Verification Configuration
+SMTP_HOST = os.getenv("LOYALTYIQ_SMTP_HOST", "smtp.gmail.com").strip()
+SMTP_PORT = int(os.getenv("LOYALTYIQ_SMTP_PORT", "587"))
+SMTP_USER = os.getenv("LOYALTYIQ_SMTP_USER", "").strip()
+SMTP_PASSWORD = os.getenv("LOYALTYIQ_SMTP_PASSWORD", "").strip()
+SMTP_FROM = os.getenv("LOYALTYIQ_SMTP_FROM", "").strip() or SMTP_USER
+OTP_TTL_MINUTES = int(os.getenv("LOYALTYIQ_OTP_TTL_MINUTES", "10"))
+REQUIRE_LOGIN_OTP = os.getenv("LOYALTYIQ_REQUIRE_LOGIN_OTP", "true").lower() in ("1", "true", "yes")
 
 
 def get_auth_secret_key() -> str:
